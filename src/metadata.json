@@ -4,7 +4,7 @@
 	"name": "Fullscreen Avoider",
  	"gettext-domain": "gnome-shell-extensions",
 	"settings-schema": "org.gnome.shell.extensions.fullscreen-avoider",
-	"description": "Moves the top panel to the secondary monitor if the primary is in fullscreen",
+	"description": "Moves the top panel to an available monitor when the current one enters fullscreen. Supports custom monitor priority order, exclusions, hot corners, and notifications",
 	"url": "https://github.com/Noobsai/fullscreen-avoider",
-	"shell-version": ["45", "46", "47", "48", "49", "50", "51"]
+	"shell-version": ["46", "47", "48", "49", "50", "51"]
 }
