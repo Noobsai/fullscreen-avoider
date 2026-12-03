@@ -11,7 +11,7 @@ export default class FullscreenAvoider extends Extension {
         const priorityList = this._settings.get_strv('monitor-priority');
 
         // If the priority list is not configured yet (empty), fall back to default behavior
-        if (!priorityList) {
+        if (!priorityList?.length) {
             if (!LM.primaryMonitor.inFullscreen) {
                 return LM.primaryMonitor;
             }
@@ -35,7 +35,7 @@ export default class FullscreenAvoider extends Extension {
     }
 
     fullscreen_changed() {
-        if (LM.monitors.length < 2){
+        if (LM.monitors.length < 2) {
             return;
         }
 
@@ -83,6 +83,7 @@ export default class FullscreenAvoider extends Extension {
         }
     }
 
+    // Cache the message tray monitor constraint so we can update its target monitor index
     create_notifications_constraint(monitor) {
         const constraint = MT.get_constraints()[0];
         if (constraint) {
@@ -91,9 +92,9 @@ export default class FullscreenAvoider extends Extension {
         }
     }
 
-    // To show notification on the second screen after moving the panel
+    // Show notifications on the active panel monitor
     patch_updateState() {
-        this._injections.overrideMethod(Object.getPrototypeOf(MT), '_updateState', original => function (...parameters) {
+        this._injectionManager.overrideMethod(Object.getPrototypeOf(MT), '_updateState', original => function (...parameters) {
             const primaryMonitor = LM.primaryMonitor;
             const monitor = this._constraint?.primary
                 ? primaryMonitor
@@ -117,24 +118,28 @@ export default class FullscreenAvoider extends Extension {
         });
     }
 
-    // To grab a window from the second screen after moving the panel (fixes #5)
+    // Allow dragging a maximized window from the target monitor after moving the panel (fixes #5)
     patch_getDraggableWindowForPosition() {
-        this._injections.overrideMethod(Main.panel, '_getDraggableWindowForPosition', () => function (stageX) {
-            const monitor = LM.findMonitorForActor(LM.panelBox) ?? LM.primaryMonitor;
-            const windows = global.workspace_manager.get_active_workspace().list_windows();
-            return global.display.sort_windows_by_stacking(windows).reverse().find(window => {
-                const rectangle = window.get_frame_rect();
-                return window.get_monitor() === monitor?.index &&
-                    window.showing_on_its_workspace() &&
-                    window.get_window_type() !== Meta.WindowType.DESKTOP &&
-                    window.maximized_vertically &&
-                    stageX > rectangle.x && stageX < rectangle.x + rectangle.width;
-            });
+        this._injectionManager.overrideMethod(Object.getPrototypeOf(Main.panel), '_getDraggableWindowForPosition', originalMethod => {
+            return function (...args) {
+                const panelMonitor = LM.findMonitorForActor(LM.panelBox) ?? LM.primaryMonitor;
+                const origIsOnPrimary = Meta.Window.prototype.is_on_primary_monitor;
+                Meta.Window.prototype.is_on_primary_monitor = function () {
+                    return this.get_monitor() === panelMonitor?.index;
+                };
+
+                try {
+                    return originalMethod.apply(this, args);
+                } finally {
+                    Meta.Window.prototype.is_on_primary_monitor = origIsOnPrimary;
+                }
+            };
         });
     }
 
+
     enable() {
-        this._injections = new InjectionManager();
+        this._injectionManager = new InjectionManager();
 
         this._settings = this.getSettings();
         this._panel_monitor_index = LM.primaryIndex;
@@ -158,10 +163,10 @@ export default class FullscreenAvoider extends Extension {
         LM.disconnect(this._on_monitors_changed);
         this._settings.disconnect(this._on_priority_changed);
 
-        this._injections.clear();
-        delete MT._constraint;
+        this._injectionManager.clear();
 
-        delete this._injections;
+        delete MT._constraint;
+        delete this._injectionManager;
         delete this._settings;
         delete this._panel_monitor_index;
         delete this._on_fullscreen;
