@@ -179,13 +179,13 @@ export default class FullscreenAvoider extends Extension {
         this._injectionManager.clear();
 
         delete MT._constraint;
-        delete this._injectionManager;
-        delete this._settings;
-        delete this._panel_monitor_index;
-        delete this._on_fullscreen;
-        delete this._on_monitors_changed;
-        delete this._on_priority_changed;
-        delete this._on_notifications_changed;
-        delete this._on_hotcorners_changed;
+        this._injectionManager = null;
+        this._settings = null;
+        this._panel_monitor_index = null;
+        this._on_fullscreen = null;
+        this._on_monitors_changed = null;
+        this._on_priority_changed = null;
+        this._on_notifications_changed = null;
+        this._on_hotcorners_changed = null;
     }
 }
