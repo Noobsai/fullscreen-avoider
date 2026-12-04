@@ -64,6 +64,7 @@ export default class FullscreenAvoider extends Extension {
 
     move_hotcorners(monitor) {
         if (!this._settings.get_boolean('move-hot-corners')) {
+            LM._updateHotCorners();
             return;
         }
 
@@ -74,13 +75,16 @@ export default class FullscreenAvoider extends Extension {
     }
 
     move_notifications(monitor) {
-        if (!this._settings.get_boolean('move-notifications')) {
+        if (!MT._constraint) {
             return;
         }
 
-        if (MT._constraint) {
-            MT._constraint.index = monitor.index;
+        if (!this._settings.get_boolean('move-notifications')) {
+            MT._constraint.index = LM.primaryIndex;
+            return;
         }
+
+        MT._constraint.index = monitor.index;
     }
 
     // Cache the message tray monitor constraint so we can update its target monitor index
@@ -96,11 +100,10 @@ export default class FullscreenAvoider extends Extension {
     patch_updateState() {
         this._injectionManager.overrideMethod(Object.getPrototypeOf(MT), '_updateState', original => function (...parameters) {
             const primaryMonitor = LM.primaryMonitor;
-            const monitor = this._constraint?.primary
-                ? primaryMonitor
-                : LM.monitors[this._constraint?.index] ?? primaryMonitor;
-            if (!primaryMonitor || monitor === primaryMonitor)
+            const monitor = LM.monitors[this._constraint?.index] ?? primaryMonitor;
+            if (!primaryMonitor || monitor === primaryMonitor) {
                 return original.apply(this, parameters);
+            }
 
             const descriptor = Object.getOwnPropertyDescriptor(primaryMonitor, 'inFullscreen');
             Object.defineProperty(primaryMonitor, 'inFullscreen', {
@@ -110,10 +113,11 @@ export default class FullscreenAvoider extends Extension {
             try {
                 return original.apply(this, parameters);
             } finally {
-                if (descriptor)
+                if (descriptor) {
                     Object.defineProperty(primaryMonitor, 'inFullscreen', descriptor);
-                else
+                } else {
                     delete primaryMonitor.inFullscreen;
+                }
             }
         });
     }
@@ -137,7 +141,6 @@ export default class FullscreenAvoider extends Extension {
         });
     }
 
-
     enable() {
         this._injectionManager = new InjectionManager();
 
@@ -147,6 +150,14 @@ export default class FullscreenAvoider extends Extension {
         this._on_fullscreen = Display.connect('in-fullscreen-changed', this.fullscreen_changed.bind(this));
         this._on_monitors_changed = LM.connect('monitors-changed', this.fullscreen_changed.bind(this));
         this._on_priority_changed = this._settings.connect('changed::monitor-priority', this.fullscreen_changed.bind(this));
+        this._on_notifications_changed = this._settings.connect('changed::move-notifications', () => {
+            const currentMonitor = LM.monitors[this._panel_monitor_index] ?? LM.primaryMonitor;
+            this.move_notifications(currentMonitor);
+        });
+        this._on_hotcorners_changed = this._settings.connect('changed::move-hot-corners', () => {
+            const currentMonitor = LM.monitors[this._panel_monitor_index] ?? LM.primaryMonitor;
+            this.move_hotcorners(currentMonitor);
+        });
 
         this.create_notifications_constraint(LM.primaryMonitor);
         this.patch_updateState();
@@ -162,6 +173,8 @@ export default class FullscreenAvoider extends Extension {
         Display.disconnect(this._on_fullscreen);
         LM.disconnect(this._on_monitors_changed);
         this._settings.disconnect(this._on_priority_changed);
+        this._settings.disconnect(this._on_notifications_changed);
+        this._settings.disconnect(this._on_hotcorners_changed);
 
         this._injectionManager.clear();
 
@@ -172,5 +185,7 @@ export default class FullscreenAvoider extends Extension {
         delete this._on_fullscreen;
         delete this._on_monitors_changed;
         delete this._on_priority_changed;
+        delete this._on_notifications_changed;
+        delete this._on_hotcorners_changed;
     }
 }

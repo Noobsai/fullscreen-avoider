@@ -55,17 +55,24 @@ function buildMonitorPriorityGroup(settings, monitorsConfig) {
     let rows = [];
 
     const rebuildList = () => {
+        // Clear old rows
         rows.forEach(row => group.remove(row));
         rows = [];
 
         const connected = monitorsConfig.monitors;
+        // Array of IDs in priority order, e.g. ['DP-1', 'HDMI-1']
         let savedOrder = settings.get_strv('monitor-priority');
 
+        // If the setting is still empty (first run), populate it with all connected monitors
         if (savedOrder.length === 0 && connected.length > 0) {
             savedOrder = connected.map(m => m.connector);
             settings.set_strv('monitor-priority', savedOrder);
         }
 
+        // Count how many currently connected monitors are enabled
+        const enabledCount = savedOrder.filter(id => connected.some(m => m.connector === id)).length;
+
+        // Sort connected monitors: those in savedOrder first, followed by the rest
         const sortedMonitors = [...connected].sort((a, b) => {
             const idxA = savedOrder.indexOf(a.connector);
             const idxB = savedOrder.indexOf(b.connector);
@@ -77,6 +84,7 @@ function buildMonitorPriorityGroup(settings, monitorsConfig) {
 
         sortedMonitors.forEach((monitor, index) => {
             const isEnabled = savedOrder.includes(monitor.connector);
+            const canDisable = !isEnabled || enabledCount > 1;
 
             const row = new Adw.ActionRow({
                 title: monitor.displayName,
@@ -85,6 +93,7 @@ function buildMonitorPriorityGroup(settings, monitorsConfig) {
                     : monitor.connector,
             });
 
+            // Move UP button
             const upBtn = new Gtk.Button({
                 icon_name: 'go-up-symbolic',
                 valign: Gtk.Align.CENTER,
@@ -92,18 +101,23 @@ function buildMonitorPriorityGroup(settings, monitorsConfig) {
                 sensitive: isEnabled && index > 0,
             });
 
+            // Move DOWN button
             const downBtn = new Gtk.Button({
                 icon_name: 'go-down-symbolic',
                 valign: Gtk.Align.CENTER,
                 css_classes: ['flat'],
-                sensitive: isEnabled && index < savedOrder.length - 1,
+                sensitive: isEnabled && index < enabledCount - 1,
             });
 
+            // Monitor enable/disable switch
             const toggle = new Gtk.Switch({
                 active: isEnabled,
                 valign: Gtk.Align.CENTER,
+                sensitive: canDisable,
+                tooltip_text: canDisable ? '' : _('At least one monitor must remain enabled'),
             });
 
+            // Reordering logic
             const move = (delta) => {
                 const current = settings.get_strv('monitor-priority');
                 const pos = current.indexOf(monitor.connector);

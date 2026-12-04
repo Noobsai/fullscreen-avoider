@@ -43,31 +43,24 @@ export default GObject.registerClass({
         try {
             const [, monitors, logicalMonitors] = await this._proxy.GetCurrentStateAsync();
 
-            // Collect a set of active connectors from logical_monitors
-            const activeConnectors = new Set();
+            // Find the primary monitor connector from logical_monitors
             let primaryConnector = null;
-
             for (const logical of logicalMonitors) {
                 const [, , , , isPrimary, specsList] = logical;
-                for (const [connector] of specsList) {
-                    activeConnectors.add(connector);
-                    if (isPrimary)
-                        primaryConnector = connector;
+                if (isPrimary && specsList.length > 0) {
+                    primaryConnector = specsList[0][0];
+                    break;
                 }
             }
 
-            // Build a clean list for the preferences UI
-            this._monitors = monitors.map(([specs, , props], index) => {
-                const [connector, vendor, product, serial] = specs;
+            // Build a clean list of connected monitors for the preferences UI
+            this._monitors = monitors.map(([specs, , props]) => {
+                const [connector, , product] = specs;
                 const displayName = props['display-name']?.unpack() || product || connector;
 
                 return {
-                    index,
                     connector,
                     displayName,
-                    label: `${displayName} (${connector})`, // Ready-to-use label for ComboRow
-                    id: `${connector}|${vendor}|${product}|${serial}`, // • Unique ID for GSettings
-                    active: activeConnectors.has(connector),
                     isPrimary: connector === primaryConnector,
                 };
             });
