@@ -1,141 +1,191 @@
-'use strict';
-
 import { Extension, InjectionManager } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import Meta from 'gi://Meta';
+
 const LM = Main.layoutManager;
 const MT = Main.messageTray;
 const Display = global.display;
 
 export default class FullscreenAvoider extends Extension {
-	get_unfullscreen_monitor() {
-		for (const monitor of LM.monitors) {
-			if (!monitor.inFullscreen) {
-				return monitor;
-			}
-		}
-	}
+    get_target_monitor() {
+        const priorityList = this._settings.get_strv('monitor-priority');
 
-	fullscreen_changed() {
-		if (LM.monitors.length < 2) {
-			return;
-		}
+        // If the priority list is not configured yet (empty), fall back to default behavior
+        if (!priorityList?.length) {
+            if (!LM.primaryMonitor.inFullscreen) {
+                return LM.primaryMonitor;
+            }
 
-		const primary_monitor = LM.primaryMonitor;
-		const unfullscreen_monitor = this.get_unfullscreen_monitor();
-		if (!unfullscreen_monitor) {
-			return;
-		}
+            return LM.monitors.find(m => !m.inFullscreen) ?? null;
+        }
 
-		if (primary_monitor.inFullscreen) {
-			this.move_all(unfullscreen_monitor);
-		} else {
-			this.move_all(primary_monitor);
-		}
-	}
+        const monitorManager = global.backend.get_monitor_manager();
 
-	move_all(monitor) {
-		if (this._panel_monitor_index !== monitor.index) {
-			this._panel_monitor_index = monitor.index;
-			this.move_panel(monitor);
-			this.move_hotcorners(monitor);
-			this.move_notifications(monitor);
-		}
-	}
+        // Find the first connected and non-fullscreen monitor strictly following the priority list from top to bottom
+        for (const connector of priorityList) {
+            const index = monitorManager.get_monitor_for_connector(connector);
+            const monitor = index >= 0 ? LM.monitors[index] : null;
 
-	move_panel(monitor) {
-		LM.panelBox.set_position(monitor.x, monitor.y);
-		LM.panelBox.set_size(monitor.width, -1);
-		LM.panelBox.visible = true;
-	}
+            if (monitor && !monitor.inFullscreen) {
+                return monitor;
+            }
+        }
 
-	move_hotcorners(monitor) {
-		if (!this._settings.get_boolean('move-hot-corners')) {
-			return;
-		}
+        return null;
+    }
 
-		const old_index = LM.primaryIndex;
-		LM.primaryIndex = monitor.index;
-		LM._updateHotCorners();
-		LM.primaryIndex = old_index;
-	}
+    fullscreen_changed() {
+        if (LM.monitors.length < 2) {
+            return;
+        }
 
-	move_notifications(monitor) {
-		if (!this._settings.get_boolean('move-notifications')) {
-			return;
-		}
+        const targetMonitor = this.get_target_monitor();
+        if (targetMonitor) {
+            this.move_all(targetMonitor);
+        }
+    }
 
-		MT._constraint.index = monitor.index;
-	}
+    move_all(monitor) {
+        if (!monitor || this._panel_monitor_index === monitor.index) {
+            return;
+        }
 
-	create_notifications_constraint(monitor) {
-		const constraint = MT.get_constraints()[0];
-		if (constraint) {
-			constraint.index = monitor.index;
-			MT._constraint = constraint;
-		}
-	}
+        this._panel_monitor_index = monitor.index;
+        this.move_panel(monitor);
+        this.move_hotcorners(monitor);
+        this.move_notifications(monitor);
+    }
 
-	patch_updateState() {
-		this._injections.overrideMethod(Object.getPrototypeOf(MT), '_updateState', original => function (...parameters) {
-			const primaryMonitor = LM.primaryMonitor;
-			const monitor = this._constraint?.primary
-				? primaryMonitor
-				: LM.monitors[this._constraint?.index] ?? primaryMonitor;
-			if (!primaryMonitor || monitor === primaryMonitor)
-				return original.apply(this, parameters);
+    move_panel(monitor) {
+        LM.panelBox.set_position(monitor.x, monitor.y);
+        LM.panelBox.set_size(monitor.width, -1);
+        LM.panelBox.visible = true;
+    }
 
-			const descriptor = Object.getOwnPropertyDescriptor(primaryMonitor, 'inFullscreen');
-			Object.defineProperty(primaryMonitor, 'inFullscreen', {
-				value: monitor.inFullscreen,
-				configurable: true,
-			});
-			try {
-				return original.apply(this, parameters);
-			} finally {
-				if (descriptor)
-					Object.defineProperty(primaryMonitor, 'inFullscreen', descriptor);
-				else
-					delete primaryMonitor.inFullscreen;
-			}
-		});
-	}
+    move_hotcorners(monitor) {
+        if (!this._settings.get_boolean('move-hot-corners')) {
+            LM._updateHotCorners();
+            return;
+        }
 
-	patch_getDraggableWindowForPosition() {
-		this._injections.overrideMethod(Main.panel, '_getDraggableWindowForPosition', () => function (stageX) {
-			const monitor = LM.findMonitorForActor(LM.panelBox) ?? LM.primaryMonitor;
-			const windows = global.workspace_manager.get_active_workspace().list_windows();
-			return global.display.sort_windows_by_stacking(windows).reverse().find(window => {
-				const rectangle = window.get_frame_rect();
-				return window.get_monitor() === monitor?.index &&
-					window.showing_on_its_workspace() &&
-					window.get_window_type() !== Meta.WindowType.DESKTOP &&
-					window.maximized_vertically &&
-					stageX > rectangle.x && stageX < rectangle.x + rectangle.width;
-			});
-		});
-	}
+        const old_index = LM.primaryIndex;
+        LM.primaryIndex = monitor.index;
+        LM._updateHotCorners();
+        LM.primaryIndex = old_index;
+    }
 
-	enable() {
-		this._injections = new InjectionManager();
-		this._settings = this.getSettings();
-		this._panel_monitor_index = LM.primaryIndex;
-		this._on_fullscreen = Display.connect('in-fullscreen-changed', this.fullscreen_changed.bind(this));
-		this.create_notifications_constraint(LM.primaryMonitor);
-		this.patch_updateState();
-		this.patch_getDraggableWindowForPosition();
-		this.fullscreen_changed();
-	}
+    move_notifications(monitor) {
+        if (!MT._constraint) {
+            return;
+        }
 
-	disable() {
-		this.move_all(LM.primaryMonitor);
-		Display.disconnect(this._on_fullscreen);
-		this._injections.clear();
-		delete MT._constraint;
+        if (!this._settings.get_boolean('move-notifications')) {
+            MT._constraint.index = LM.primaryIndex;
+            return;
+        }
 
-		delete this._injections;
-		delete this._settings;
-		delete this._panel_monitor_index;
-		delete this._on_fullscreen;
-	}
+        MT._constraint.index = monitor.index;
+    }
+
+    // Cache the message tray monitor constraint so we can update its target monitor index
+    create_notifications_constraint(monitor) {
+        const constraint = MT.get_constraints()[0];
+        if (constraint) {
+            constraint.index = monitor.index;
+            MT._constraint = constraint;
+        }
+    }
+
+    // Show notifications on the active panel monitor
+    patch_updateState() {
+        this._injectionManager.overrideMethod(Object.getPrototypeOf(MT), '_updateState', original => function (...parameters) {
+            const primaryMonitor = LM.primaryMonitor;
+            const monitor = LM.monitors[this._constraint?.index] ?? primaryMonitor;
+            if (!primaryMonitor || monitor === primaryMonitor) {
+                return original.apply(this, parameters);
+            }
+
+            const descriptor = Object.getOwnPropertyDescriptor(primaryMonitor, 'inFullscreen');
+            Object.defineProperty(primaryMonitor, 'inFullscreen', {
+                value: monitor.inFullscreen,
+                configurable: true,
+            });
+            try {
+                return original.apply(this, parameters);
+            } finally {
+                if (descriptor) {
+                    Object.defineProperty(primaryMonitor, 'inFullscreen', descriptor);
+                } else {
+                    delete primaryMonitor.inFullscreen;
+                }
+            }
+        });
+    }
+
+    // Allow dragging a maximized window from the target monitor after moving the panel (fixes #5)
+    patch_getDraggableWindowForPosition() {
+        this._injectionManager.overrideMethod(Object.getPrototypeOf(Main.panel), '_getDraggableWindowForPosition', originalMethod => {
+            return function (...args) {
+                const panelMonitor = LM.findMonitorForActor(LM.panelBox) ?? LM.primaryMonitor;
+                const origIsOnPrimary = Meta.Window.prototype.is_on_primary_monitor;
+                Meta.Window.prototype.is_on_primary_monitor = function () {
+                    return this.get_monitor() === panelMonitor?.index;
+                };
+
+                try {
+                    return originalMethod.apply(this, args);
+                } finally {
+                    Meta.Window.prototype.is_on_primary_monitor = origIsOnPrimary;
+                }
+            };
+        });
+    }
+
+    enable() {
+        this._injectionManager = new InjectionManager();
+
+        this._settings = this.getSettings();
+        this._panel_monitor_index = LM.primaryIndex;
+
+        this._on_fullscreen = Display.connect('in-fullscreen-changed', this.fullscreen_changed.bind(this));
+        this._on_monitors_changed = LM.connect('monitors-changed', this.fullscreen_changed.bind(this));
+        this._on_priority_changed = this._settings.connect('changed::monitor-priority', this.fullscreen_changed.bind(this));
+        this._on_notifications_changed = this._settings.connect('changed::move-notifications', () => {
+            const currentMonitor = LM.monitors[this._panel_monitor_index] ?? LM.primaryMonitor;
+            this.move_notifications(currentMonitor);
+        });
+        this._on_hotcorners_changed = this._settings.connect('changed::move-hot-corners', () => {
+            const currentMonitor = LM.monitors[this._panel_monitor_index] ?? LM.primaryMonitor;
+            this.move_hotcorners(currentMonitor);
+        });
+
+        this.create_notifications_constraint(LM.primaryMonitor);
+        this.patch_updateState();
+        this.patch_getDraggableWindowForPosition();
+        this.fullscreen_changed();
+    }
+
+    disable() {
+        if (LM.primaryMonitor) {
+            this.move_all(LM.primaryMonitor);
+        }
+
+        Display.disconnect(this._on_fullscreen);
+        LM.disconnect(this._on_monitors_changed);
+        this._settings.disconnect(this._on_priority_changed);
+        this._settings.disconnect(this._on_notifications_changed);
+        this._settings.disconnect(this._on_hotcorners_changed);
+
+        this._injectionManager.clear();
+
+        delete MT._constraint;
+        this._injectionManager = null;
+        this._settings = null;
+        this._panel_monitor_index = null;
+        this._on_fullscreen = null;
+        this._on_monitors_changed = null;
+        this._on_priority_changed = null;
+        this._on_notifications_changed = null;
+        this._on_hotcorners_changed = null;
+    }
 }

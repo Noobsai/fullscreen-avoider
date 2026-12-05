@@ -10,5 +10,10 @@
       <summary>Move Notifications</summary>
       <description>Move Notifications</description>
     </key>
+    <key name="monitor-priority" type="as">
+      <default>[]</default>
+      <summary>Monitor priority order</summary>
+      <description>Ordered list of monitor connectors for moving the top panel</description>
+    </key>
   </schema>
 </schemalist>
